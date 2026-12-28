@@ -19,6 +19,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
@@ -31,6 +32,11 @@ data class CastConfig(
     val bitrateMbps: Int,
     val audioMode: String, // "off", "tv", "both"
     val audioUidFilter: String
+)
+
+data class AppUidEntry(
+    val packageName: String,
+    val uid: Int
 )
 
 class ScrcpyClient(
@@ -54,9 +60,41 @@ class ScrcpyClient(
         private const val TYPE_INJECT_TOUCH = 2
         private const val TYPE_INJECT_SCROLL = 3
         private const val TYPE_BACK_OR_SCREEN_ON = 4
+
+        fun loadOrCreateKeyPair(context: Context): AdbKeyPair {
+            val priv = File(context.filesDir, "adbkey")
+            val pub = File(context.filesDir, "adbkey.pub")
+            if (!priv.exists() || !pub.exists()) {
+                AdbKeyPair.generate(priv, pub)
+            }
+            return AdbKeyPair.read(priv, pub)
+        }
+
+        fun fetchInstalledApps(context: Context, host: String, port: Int): List<AppUidEntry> {
+            val keyPair = loadOrCreateKeyPair(context)
+            Dadb.create(host, port, keyPair).use { conn ->
+                val resp = conn.shell("cmd package list packages -U -3")
+                val result = mutableListOf<AppUidEntry>()
+                for (rawLine in resp.output.lineSequence()) {
+                    val line = rawLine.trim()
+                    if (!line.startsWith("package:")) continue
+                    val pkgPart = line.substringAfter("package:").substringBefore(" uid:").trim()
+                    val uidStr = line.substringAfter("uid:", "").substringBefore(",").trim()
+                    val uid = uidStr.toIntOrNull() ?: continue
+                    if (pkgPart.isNotEmpty() && uid >= 10000) {
+                        result.add(AppUidEntry(pkgPart, uid))
+                    }
+                }
+                return result.sortedBy { it.packageName.lowercase() }
+            }
+        }
     }
 
     private val running = AtomicBoolean(false)
+    private val controlExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "r4x-control").apply { isDaemon = true }
+    }
+
     private var dadb: Dadb? = null
     private var serverStream: AdbStream? = null
     private var videoStream: AdbStream? = null
@@ -66,24 +104,13 @@ class ScrcpyClient(
     @Volatile private var videoWidth: Int = if (config.maxSize >= 1080) 1920 else 1280
     @Volatile private var videoHeight: Int = if (config.maxSize >= 1080) 1080 else 720
 
-    private val workers = mutableListOf<Thread>()
-
-    private fun loadOrCreateKeyPair(): AdbKeyPair {
-        val priv = File(context.filesDir, "adbkey")
-        val pub = File(context.filesDir, "adbkey.pub")
-        if (!priv.exists() || !pub.exists()) {
-            AdbKeyPair.generate(priv, pub)
-        }
-        return AdbKeyPair.read(priv, pub)
-    }
-
     fun start(surface: Surface) {
         if (!running.compareAndSet(false, true)) return
 
-        val starter = Thread({
+        Thread({
             try {
                 onStatus("Membuka koneksi ADB ke ${config.host}:${config.port}...")
-                val keyPair = loadOrCreateKeyPair()
+                val keyPair = loadOrCreateKeyPair(context)
                 val conn = Dadb.create(config.host, config.port, keyPair)
                 dadb = conn
 
@@ -150,7 +177,6 @@ class ScrcpyClient(
                 onStatus("Menjalankan server di HP...")
                 serverStream = conn.open("shell:$cmd")
 
-                // Retry opening abstract sockets while app_process boots
                 var vStream: AdbStream? = null
                 var lastErr: Exception? = null
                 for (i in 0 until 30) {
@@ -177,44 +203,32 @@ class ScrcpyClient(
 
                 onStatus("Menerima stream...")
 
-                // Start video decoder thread
-                val vThread = Thread({ runVideoLoop(vStream, surface) }, "r4x-video")
-                workers.add(vThread)
-                vThread.start()
-
-                // Start audio player thread if enabled
+                Thread({ runVideoLoop(vStream, surface) }, "r4x-video").start()
                 audioStream?.let { aStream ->
-                    val aThread = Thread({ runAudioLoop(aStream) }, "r4x-audio")
-                    workers.add(aThread)
-                    aThread.start()
+                    Thread({ runAudioLoop(aStream) }, "r4x-audio").start()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Start error", e)
                 if (running.get()) {
-                    onError(e.message ?: "Koneksi gagal")
+                    onError("${e.javaClass.simpleName}: ${e.message ?: "Koneksi gagal"}")
                 }
                 stop()
             }
-        }, "r4x-starter")
-        workers.add(starter)
-        starter.start()
+        }, "r4x-starter").start()
     }
 
     private fun runVideoLoop(stream: AdbStream, surface: Surface) {
         var codec: MediaCodec? = null
         try {
             val dis = DataInputStream(stream.source.inputStream())
-            // dummy byte (0x00)
             val dummy = dis.readUnsignedByte()
             Log.i(TAG, "Dummy byte: $dummy")
 
-            // 64-byte device name
             val nameBuf = ByteArray(64)
             dis.readFully(nameBuf)
             val devName = String(nameBuf).trim { it <= ' ' || it == '\u0000' }
             Log.i(TAG, "Connected device: $devName")
 
-            // 4-byte codec id
             val codecId = dis.readInt()
             if (codecId == 0 || codecId == 1) {
                 throw IOException("Video stream ditolak oleh server (code=$codecId)")
@@ -233,7 +247,9 @@ class ScrcpyClient(
                 videoHeight = h
                 onVideoSize(w, h)
                 val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h)
-                if (Build.VERSION.SDK_INT >= 30) { fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1) }
+                if (Build.VERSION.SDK_INT >= 30) {
+                    fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
                 val mc = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
                 mc.configure(fmt, surface, null, 0)
                 mc.start()
@@ -249,8 +265,7 @@ class ScrcpyClient(
             while (running.get()) {
                 val ptsAndFlags = dis.readLong()
                 if ((ptsAndFlags and PACKET_FLAG_SESSION) != 0L) {
-                    // scrcpy 5.0.1 session meta is 12 bytes total: [flags:4][width:4][height:4]
-                    // readLong() already consumed [flags:4][width:4].
+                    // scrcpy 5.0.1 session meta is 12 bytes: [flags:4][width:4][height:4]
                     width = (ptsAndFlags and 0xFFFFFFFFL).toInt()
                     height = dis.readInt()
                     Log.i(TAG, "Session meta: ${width}x${height}")
@@ -361,87 +376,113 @@ class ScrcpyClient(
         }
     }
 
-    fun sendTouch(action: Int, x: Float, y: Float, viewW: Int, viewH: Int, buttonState: Int) {
-        val out = controlOut ?: return
-        if (viewW <= 0 || viewH <= 0) return
-        val devX = (x / viewW * videoWidth).toInt().coerceIn(0, videoWidth)
-        val devY = (y / viewH * videoHeight).toInt().coerceIn(0, videoHeight)
-        val pressure = if (action == MotionEvent.ACTION_UP) 0 else 0xFFFF
-        Thread {
+    fun sendMotionEvent(event: MotionEvent, viewW: Int, viewH: Int) {
+        if (controlOut == null || viewW <= 0 || viewH <= 0) return
+        val actionMasked = event.actionMasked
+        val buttonState = event.buttonState
+
+        val normalizedAction = when (actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> MotionEvent.ACTION_DOWN
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> MotionEvent.ACTION_UP
+            MotionEvent.ACTION_MOVE -> MotionEvent.ACTION_MOVE
+            else -> return
+        }
+
+        val indices: List<Int> = when (actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> listOf(event.actionIndex)
+            MotionEvent.ACTION_MOVE -> (0 until event.pointerCount).toList()
+            else -> listOf(0)
+        }
+
+        val vw = viewW.toFloat()
+        val vh = viewH.toFloat()
+        val w = videoWidth
+        val h = videoHeight
+        val pressure = if (normalizedAction == MotionEvent.ACTION_UP) 0 else 0xFFFF
+
+        // Snapshot coordinates before posting to FIFO executor
+        val items = indices.map { idx ->
+            val pid = event.getPointerId(idx).toLong()
+            val px = (event.getX(idx) / vw * w).toInt().coerceIn(0, w)
+            val py = (event.getY(idx) / vh * h).toInt().coerceIn(0, h)
+            Triple(pid, px, py)
+        }
+
+        controlExecutor.execute {
+            val out = controlOut ?: return@execute
             try {
-                synchronized(this) {
+                for ((pid, px, py) in items) {
                     out.writeByte(TYPE_INJECT_TOUCH)
-                    out.writeByte(action)
-                    out.writeLong(-2L) // POINTER_ID_GENERIC_FINGER / mouse
-                    out.writeInt(devX)
-                    out.writeInt(devY)
-                    out.writeShort(videoWidth)
-                    out.writeShort(videoHeight)
+                    out.writeByte(normalizedAction)
+                    out.writeLong(pid)
+                    out.writeInt(px)
+                    out.writeInt(py)
+                    out.writeShort(w)
+                    out.writeShort(h)
                     out.writeShort(pressure)
                     out.writeInt(buttonState)
                     out.writeInt(buttonState)
-                    out.flush()
                 }
+                out.flush()
             } catch (_: Exception) { }
-        }.start()
+        }
     }
 
     fun sendScroll(x: Float, y: Float, viewW: Int, viewH: Int, hScroll: Float, vScroll: Float) {
-        val out = controlOut ?: return
-        if (viewW <= 0 || viewH <= 0) return
-        val devX = (x / viewW * videoWidth).toInt().coerceIn(0, videoWidth)
-        val devY = (y / viewH * videoHeight).toInt().coerceIn(0, videoHeight)
+        if (controlOut == null || viewW <= 0 || viewH <= 0) return
+        val w = videoWidth
+        val h = videoHeight
+        val devX = (x / viewW * w).toInt().coerceIn(0, w)
+        val devY = (y / viewH * h).toInt().coerceIn(0, h)
         val hs = ((hScroll / 16f).coerceIn(-1f, 1f) * 32767f).toInt().toShort()
         val vs = ((vScroll / 16f).coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-        Thread {
+        controlExecutor.execute {
+            val out = controlOut ?: return@execute
             try {
-                synchronized(this) {
-                    out.writeByte(TYPE_INJECT_SCROLL)
-                    out.writeInt(devX)
-                    out.writeInt(devY)
-                    out.writeShort(videoWidth)
-                    out.writeShort(videoHeight)
-                    out.writeShort(hs.toInt())
-                    out.writeShort(vs.toInt())
-                    out.writeInt(0)
-                    out.flush()
-                }
+                out.writeByte(TYPE_INJECT_SCROLL)
+                out.writeInt(devX)
+                out.writeInt(devY)
+                out.writeShort(w)
+                out.writeShort(h)
+                out.writeShort(hs.toInt())
+                out.writeShort(vs.toInt())
+                out.writeInt(0)
+                out.flush()
             } catch (_: Exception) { }
-        }.start()
+        }
     }
 
     fun sendKey(action: Int, keyCode: Int, metaState: Int = 0) {
-        val out = controlOut ?: return
-        Thread {
+        if (controlOut == null) return
+        controlExecutor.execute {
+            val out = controlOut ?: return@execute
             try {
-                synchronized(this) {
-                    out.writeByte(TYPE_INJECT_KEYCODE)
-                    out.writeByte(action)
-                    out.writeInt(keyCode)
-                    out.writeInt(0)
-                    out.writeInt(metaState)
-                    out.flush()
-                }
+                out.writeByte(TYPE_INJECT_KEYCODE)
+                out.writeByte(action)
+                out.writeInt(keyCode)
+                out.writeInt(0)
+                out.writeInt(metaState)
+                out.flush()
             } catch (_: Exception) { }
-        }.start()
+        }
     }
 
     fun sendBackOrScreenOn(action: Int) {
-        val out = controlOut ?: return
-        Thread {
+        if (controlOut == null) return
+        controlExecutor.execute {
+            val out = controlOut ?: return@execute
             try {
-                synchronized(this) {
-                    out.writeByte(TYPE_BACK_OR_SCREEN_ON)
-                    out.writeByte(action)
-                    out.flush()
-                }
+                out.writeByte(TYPE_BACK_OR_SCREEN_ON)
+                out.writeByte(action)
+                out.flush()
             } catch (_: Exception) { }
-        }.start()
+        }
     }
 
     fun stop() {
         if (!running.compareAndSet(true, false)) return
         controlOut = null
+        controlExecutor.shutdownNow()
         runCatching { videoStream?.close() }
         runCatching { audioStream?.close() }
         runCatching { controlStream?.close() }

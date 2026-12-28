@@ -1,13 +1,30 @@
 package id.raxixi.r4xcast
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
 
 class MainActivity : AppCompatActivity() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var dexMode = true
     private var maxSize = 1080
@@ -29,6 +46,8 @@ class MainActivity : AppCompatActivity() {
         val etHost = findViewById<EditText>(R.id.etHost)
         val etPort = findViewById<EditText>(R.id.etPort)
         val etAudioFilter = findViewById<EditText>(R.id.etAudioFilter)
+        val btnScanWifi = findViewById<Button>(R.id.btnScanWifi)
+        val btnPickApp = findViewById<Button>(R.id.btnPickApp)
 
         etHost.setText(prefs.getString("host", "192.168.8.12"))
         etPort.setText(prefs.getInt("port", 5555).toString())
@@ -76,6 +95,83 @@ class MainActivity : AppCompatActivity() {
         refreshChips()
         btnConnect.requestFocus()
 
+        btnScanWifi.setOnClickListener {
+            btnScanWifi.isEnabled = false
+            btnScanWifi.text = "Scanning..."
+            scope.launch {
+                val found = scanSubnetForAdb(etPort.text.toString().trim().toIntOrNull() ?: 5555)
+                btnScanWifi.isEnabled = true
+                btnScanWifi.text = "Scan Wi-Fi"
+                if (found.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "Tidak ada device ADB ditemukan di Wi-Fi", Toast.LENGTH_SHORT).show()
+                } else {
+                    val items = found.toTypedArray()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Pilih Device ADB di Wi-Fi")
+                        .setItems(items) { _, idx ->
+                            val selected = items[idx]
+                            val hostPart = selected.substringBefore(":")
+                            val portPart = selected.substringAfter(":", "5555")
+                            etHost.setText(hostPart)
+                            etPort.setText(portPart)
+                        }
+                        .setNegativeButton("Batal", null)
+                        .show()
+                }
+            }
+        }
+
+        btnPickApp.setOnClickListener {
+            val host = etHost.text.toString().trim()
+            val port = etPort.text.toString().trim().toIntOrNull() ?: 5555
+            if (host.isEmpty()) {
+                Toast.makeText(this, "Isi IP HP Android dulu", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            btnPickApp.isEnabled = false
+            btnPickApp.text = "Memuat..."
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { ScrcpyClient.fetchInstalledApps(this@MainActivity, host, port) }
+                }
+                btnPickApp.isEnabled = true
+                btnPickApp.text = "Pilih App"
+                res.onFailure { e ->
+                    Toast.makeText(this@MainActivity, "Gagal ambil daftar app: ${e.message}", Toast.LENGTH_LONG).show()
+                }.onSuccess { apps ->
+                    if (apps.isEmpty()) {
+                        Toast.makeText(this@MainActivity, "Tidak ada aplikasi user ditemukan", Toast.LENGTH_SHORT).show()
+                        return@onSuccess
+                    }
+                    val labels = apps.map { "${it.packageName} (uid:${it.uid})" }.toTypedArray()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Pilih Aplikasi untuk Filter Audio")
+                        .setItems(labels) { _, idx ->
+                            val chosen = apps[idx]
+                            val modes = arrayOf(
+                                "exclude:${chosen.uid} (Suara app ini TETAP di HP)",
+                                "match:${chosen.uid} (HANYA app ini ke TV)"
+                            )
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle(chosen.packageName)
+                                .setItems(modes) { _, modeIdx ->
+                                    val prefix = if (modeIdx == 0) "exclude" else "match"
+                                    etAudioFilter.setText("$prefix:${chosen.uid}")
+                                    audioMode = "both"
+                                    refreshChips()
+                                }
+                                .setNegativeButton("Batal", null)
+                                .show()
+                        }
+                        .setNeutralButton("Hapus Filter") { _, _ ->
+                            etAudioFilter.setText("")
+                        }
+                        .setNegativeButton("Batal", null)
+                        .show()
+                }
+            }
+        }
+
         btnConnect.setOnClickListener {
             val host = etHost.text.toString().trim()
             val port = etPort.text.toString().trim().toIntOrNull() ?: 5555
@@ -108,5 +204,55 @@ class MainActivity : AppCompatActivity() {
                 putExtra("audio_filter", filter)
             })
         }
+    }
+
+    private fun getLocalPrefix(): Pair<String, String>? {
+        return try {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            while (ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
+                            val prefix = ip.substringBeforeLast(".")
+                            return prefix to ip
+                        }
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun scanSubnetForAdb(port: Int): List<String> = withContext(Dispatchers.IO) {
+        val (prefix, myIp) = getLocalPrefix() ?: return@withContext emptyList()
+        val sem = Semaphore(48)
+        (1..254).map { hostNum ->
+            val ip = "$prefix.$hostNum"
+            async {
+                if (ip == myIp) return@async null
+                sem.withPermit {
+                    try {
+                        Socket().use { sock ->
+                            sock.connect(InetSocketAddress(ip, port), 260)
+                            "$ip:$port"
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+        }.awaitAll().filterNotNull().sorted()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 }

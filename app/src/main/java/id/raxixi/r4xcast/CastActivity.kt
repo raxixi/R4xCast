@@ -2,17 +2,20 @@ package id.raxixi.r4xcast
 
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 class CastActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
+    private lateinit var rootLayout: FrameLayout
     private lateinit var surfaceView: SurfaceView
     private lateinit var tvOverlay: TextView
     private var client: ScrcpyClient? = null
@@ -22,21 +25,15 @@ class CastActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_cast)
 
+        rootLayout = findViewById(R.id.rootLayout)
         surfaceView = findViewById(R.id.surfaceView)
         tvOverlay = findViewById(R.id.tvOverlay)
 
         surfaceView.holder.addCallback(this)
         surfaceView.setOnTouchListener { v, event ->
             val c = client ?: return@setOnTouchListener false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN,
-                MotionEvent.ACTION_MOVE,
-                MotionEvent.ACTION_UP -> {
-                    c.sendTouch(event.actionMasked, event.x, event.y, v.width, v.height, event.buttonState)
-                    true
-                }
-                else -> false
-            }
+            c.sendMotionEvent(event, v.width, v.height)
+            true
         }
         surfaceView.setOnGenericMotionListener { v, event ->
             val c = client ?: return@setOnGenericMotionListener false
@@ -52,11 +49,44 @@ class CastActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
         }
 
+        hideSystemUi()
+    }
+
+    private fun hideSystemUi() {
+        @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             )
+    }
+
+    private fun fitSurfaceToVideo(videoW: Int, videoH: Int) {
+        if (videoW <= 0 || videoH <= 0) return
+        rootLayout.post {
+            val parentW = rootLayout.width
+            val parentH = rootLayout.height
+            if (parentW <= 0 || parentH <= 0) return@post
+
+            val videoRatio = videoW.toFloat() / videoH.toFloat()
+            val parentRatio = parentW.toFloat() / parentH.toFloat()
+
+            val targetW: Int
+            val targetH: Int
+            if (parentRatio > videoRatio) {
+                targetH = parentH
+                targetW = (parentH * videoRatio).toInt()
+            } else {
+                targetW = parentW
+                targetH = (parentW / videoRatio).toInt()
+            }
+
+            val lp = FrameLayout.LayoutParams(targetW, targetH, Gravity.CENTER)
+            surfaceView.layoutParams = lp
+        }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -84,7 +114,7 @@ class CastActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     }
                 }
             },
-            onVideoSize = { _, _ -> },
+            onVideoSize = { w, h -> fitSurfaceToVideo(w, h) },
             onError = { err ->
                 runOnUiThread {
                     tvOverlay.visibility = View.VISIBLE
