@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
@@ -232,7 +233,7 @@ class ScrcpyClient(
                 videoHeight = h
                 onVideoSize(w, h)
                 val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h)
-                fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                if (Build.VERSION.SDK_INT >= 30) { fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1) }
                 val mc = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
                 mc.configure(fmt, surface, null, 0)
                 mc.start()
@@ -248,11 +249,14 @@ class ScrcpyClient(
             while (running.get()) {
                 val ptsAndFlags = dis.readLong()
                 if ((ptsAndFlags and PACKET_FLAG_SESSION) != 0L) {
-                    // scrcpy 5.0.1 session meta: remaining 8 bytes are width (int) and height (int)
-                    width = dis.readInt()
+                    // scrcpy 5.0.1 session meta is 12 bytes total: [flags:4][width:4][height:4]
+                    // readLong() already consumed [flags:4][width:4].
+                    width = (ptsAndFlags and 0xFFFFFFFFL).toInt()
                     height = dis.readInt()
                     Log.i(TAG, "Session meta: ${width}x${height}")
-                    initCodec(width, height)
+                    if (width > 0 && height > 0) {
+                        initCodec(width, height)
+                    }
                     continue
                 }
 
@@ -291,7 +295,7 @@ class ScrcpyClient(
         } catch (e: Exception) {
             Log.e(TAG, "Video loop ended", e)
             if (running.get()) {
-                onError("Video terputus: ${e.message}")
+                onError("Video terputus: ${e.javaClass.simpleName}: ${e.message ?: "no detail"}")
             }
         } finally {
             codec?.let {
