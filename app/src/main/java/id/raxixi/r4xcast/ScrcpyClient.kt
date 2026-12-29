@@ -218,17 +218,25 @@ class ScrcpyClient(
 
                 onStatus("Menerima stream...")
 
-                // Saat vd_system_decorations=false, taskbar bawaan XOS hilang & kita langsung buka R4xDeX di layar virtual
+                // Polling cepat 50ms agar R4xDeX langsung dibuka di layar virtual begitu siap
                 if (config.dexMode) {
                     Thread({
                         runCatching {
-                            SystemClock.sleep(700)
-                            val out = conn.shell("dumpsys display").output
                             val regex = Regex("""mBaseDisplayInfo=DisplayInfo\{.*?displayId\s+(\d+)""")
-                            val ids = regex.findAll(out).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it != 0 }.toList()
-                            val targetId = ids.maxOrNull()
+                            var targetId: Int? = null
+                            for (attempt in 0 until 40) {
+                                if (!running.get()) return@runCatching
+                                val out = conn.shell("dumpsys display").output
+                                val ids = regex.findAll(out)
+                                    .mapNotNull { it.groupValues[1].toIntOrNull() }
+                                    .filter { it != 0 }
+                                    .toList()
+                                targetId = ids.maxOrNull()
+                                if (targetId != null) break
+                                SystemClock.sleep(50)
+                            }
                             if (targetId != null) {
-                                conn.shell("am start --display $targetId -n id.raxixi.r4xdex/.DesktopActivity || true")
+                                conn.shell("am start --display $targetId -f 0x14000000 -n id.raxixi.r4xdex/.DesktopActivity || true")
                             }
                         }
                     }, "r4x-launch-dex").start()
