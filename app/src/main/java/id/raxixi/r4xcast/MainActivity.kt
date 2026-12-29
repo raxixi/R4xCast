@@ -36,6 +36,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         UpdateChecker.check(this)
+        findViewById<Button>(R.id.btnCheckUpdate).setOnClickListener {
+            UpdateChecker.check(this, manual = true)
+        }
 
         val prefs = getSharedPreferences("r4xcast", MODE_PRIVATE)
         dexMode = prefs.getBoolean("dex_mode", true)
