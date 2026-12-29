@@ -48,7 +48,7 @@
 7. Tekan **Back 2×** di remote TV untuk keluar kembali ke menu `R4xCast`.
 
 ## Ekosistem R4x
-- Desktop Client: [RapScrcpy (`R4xDesk`)](https://github.com/raxixi/RapScrcpy)
+- Desktop Client: [R4xDesk](https://github.com/raxixi/R4xDesk)
 - Android TV / STB Receiver: [R4xCast](https://github.com/raxixi/R4xCast)
 - Virtual Controller: [R4xPad](https://github.com/raxixi/R4xPad)
 - Portofolio: [raxixi.loc.cc](https://raxixi.loc.cc)
