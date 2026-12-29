@@ -144,6 +144,7 @@ class ScrcpyClient(
                     "send_stream_meta=true",
                     "send_frame_meta=true",
                     "video_codec=h264",
+                    "video_codec_options=i-frame-interval=1",
                     "video_bit_rate=${config.bitrateMbps * 1_000_000}",
                     "max_fps=${config.fps}",
                     "audio=$enableAudio",

@@ -38,15 +38,16 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences("r4xcast", MODE_PRIVATE)
         dexMode = prefs.getBoolean("dex_mode", true)
-        maxSize = prefs.getInt("max_size", 1080)
+        maxSize = prefs.getInt("max_size", 720)
         fps = prefs.getInt("fps", 60)
-        bitrateMbps = prefs.getInt("bitrate", 6)
+        bitrateMbps = prefs.getInt("bitrate", 10)
         audioMode = prefs.getString("audio_mode", "tv") ?: "tv"
 
         val etHost = findViewById<EditText>(R.id.etHost)
         val etPort = findViewById<EditText>(R.id.etPort)
         val etAudioFilter = findViewById<EditText>(R.id.etAudioFilter)
         val btnScanWifi = findViewById<Button>(R.id.btnScanWifi)
+        val btnAutoDex = findViewById<Button>(R.id.btnAutoDex)
         val btnPickApp = findViewById<Button>(R.id.btnPickApp)
 
         etHost.setText(prefs.getString("host", "192.168.8.12"))
@@ -119,6 +120,13 @@ class MainActivity : AppCompatActivity() {
                         .show()
                 }
             }
+        }
+
+        btnAutoDex.setOnClickListener {
+            etAudioFilter.setText("auto:dex")
+            audioMode = "both"
+            refreshChips()
+            Toast.makeText(this, "Filter audio otomatis: DeX → TV, HP → HP", Toast.LENGTH_SHORT).show()
         }
 
         btnPickApp.setOnClickListener {
