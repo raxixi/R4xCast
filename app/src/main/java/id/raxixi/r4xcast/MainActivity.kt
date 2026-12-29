@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        UpdateChecker.check(this)
 
         val prefs = getSharedPreferences("r4xcast", MODE_PRIVATE)
         dexMode = prefs.getBoolean("dex_mode", true)
