@@ -1,5 +1,7 @@
 package id.raxixi.r4xcast
 
+import android.content.Context
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
@@ -8,6 +10,7 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -47,6 +50,14 @@ class CastActivity : AppCompatActivity(), SurfaceHolder.Callback {
             } else {
                 false
             }
+        }
+
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        findViewById<Button>(R.id.btnVolDown).setOnClickListener {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+        }
+        findViewById<Button>(R.id.btnVolUp).setOnClickListener {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
         }
 
         hideSystemUi()
@@ -98,7 +109,9 @@ class CastActivity : AppCompatActivity(), SurfaceHolder.Callback {
             fps = intent.getIntExtra("fps", 60),
             bitrateMbps = intent.getIntExtra("bitrate", 6),
             audioMode = intent.getStringExtra("audio_mode") ?: "tv",
-            audioUidFilter = intent.getStringExtra("audio_filter") ?: ""
+            audioUidFilter = intent.getStringExtra("audio_filter") ?: "",
+            nativeWidth = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels),
+            nativeHeight = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
         )
 
         client = ScrcpyClient(

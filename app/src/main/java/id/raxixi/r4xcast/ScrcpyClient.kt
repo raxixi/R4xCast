@@ -31,7 +31,9 @@ data class CastConfig(
     val fps: Int,
     val bitrateMbps: Int,
     val audioMode: String, // "off", "tv", "both"
-    val audioUidFilter: String
+    val audioUidFilter: String,
+    val nativeWidth: Int = 1920,
+    val nativeHeight: Int = 1080
 )
 
 data class AppUidEntry(
@@ -154,12 +156,21 @@ class ScrcpyClient(
                 )
 
                 if (config.dexMode) {
-                    val w = if (config.maxSize >= 1080) 1920 else 1280
-                    val h = if (config.maxSize >= 1080) 1080 else 720
-                    val dpi = if (config.maxSize >= 1080) 240 else 180
+                    val w: Int
+                    val h: Int
+                    val dpi: Int
+                    if (config.maxSize == 0) {
+                        w = (config.nativeWidth / 8) * 8
+                        h = (config.nativeHeight / 8) * 8
+                        dpi = if (h >= 1000) 240 else 200
+                    } else if (config.maxSize >= 1080) {
+                        w = 1920; h = 1080; dpi = 240
+                    } else {
+                        w = 1280; h = 720; dpi = 180
+                    }
                     args.add("new_display=${w}x${h}/${dpi}")
                     args.add("vd_destroy_content=false")
-                } else {
+                } else if (config.maxSize > 0) {
                     args.add("max_size=${config.maxSize}")
                 }
 

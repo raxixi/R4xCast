@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
         val btnModeMirror = findViewById<Button>(R.id.btnModeMirror)
         val btnRes720 = findViewById<Button>(R.id.btnRes720)
         val btnRes1080 = findViewById<Button>(R.id.btnRes1080)
+        val btnResFull = findViewById<Button>(R.id.btnResFull)
         val btnFps30 = findViewById<Button>(R.id.btnFps30)
         val btnFps60 = findViewById<Button>(R.id.btnFps60)
         val btnBr6 = findViewById<Button>(R.id.btnBr6)
@@ -72,6 +73,7 @@ class MainActivity : AppCompatActivity() {
             btnModeMirror.isSelected = !dexMode
             btnRes720.isSelected = maxSize == 720
             btnRes1080.isSelected = maxSize == 1080
+            btnResFull.isSelected = maxSize == 0
             btnFps30.isSelected = fps == 30
             btnFps60.isSelected = fps == 60
             btnBr6.isSelected = bitrateMbps == 6
@@ -85,6 +87,7 @@ class MainActivity : AppCompatActivity() {
         btnModeMirror.setOnClickListener { dexMode = false; refreshChips() }
         btnRes720.setOnClickListener { maxSize = 720; refreshChips() }
         btnRes1080.setOnClickListener { maxSize = 1080; refreshChips() }
+        btnResFull.setOnClickListener { maxSize = 0; refreshChips() }
         btnFps30.setOnClickListener { fps = 30; refreshChips() }
         btnFps60.setOnClickListener { fps = 60; refreshChips() }
         btnBr6.setOnClickListener { bitrateMbps = 6; refreshChips() }
