@@ -167,7 +167,9 @@ class ScrcpyClient(
                     args.add("audio_codec=raw")
                     if (config.audioMode == "both") {
                         args.add("audio_source=playback")
-                        args.add("audio_dup=true")
+                        if (!config.audioUidFilter.trim().equals("auto:dex", ignoreCase = true)) {
+                            args.add("audio_dup=true")
+                        }
                     } else {
                         args.add("audio_source=output")
                     }
