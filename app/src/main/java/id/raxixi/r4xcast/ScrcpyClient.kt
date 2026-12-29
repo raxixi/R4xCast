@@ -169,7 +169,8 @@ class ScrcpyClient(
                         w = 1280; h = 720; dpi = 180
                     }
                     args.add("new_display=${w}x${h}/${dpi}")
-                    args.add("vd_destroy_content=false")
+                    args.add("vd_system_decorations=false")
+                    args.add("vd_destroy_content=true")
                 } else if (config.maxSize > 0) {
                     args.add("max_size=${config.maxSize}")
                 }
@@ -216,6 +217,22 @@ class ScrcpyClient(
                 controlOut = DataOutputStream(cStream.sink.outputStream())
 
                 onStatus("Menerima stream...")
+
+                // Saat vd_system_decorations=false, taskbar bawaan XOS hilang & kita langsung buka R4xDeX di layar virtual
+                if (config.dexMode) {
+                    Thread({
+                        runCatching {
+                            SystemClock.sleep(700)
+                            val out = conn.shell("dumpsys display").output
+                            val regex = Regex("""mBaseDisplayInfo=DisplayInfo\{.*?displayId\s+(\d+)""")
+                            val ids = regex.findAll(out).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it != 0 }.toList()
+                            val targetId = ids.maxOrNull()
+                            if (targetId != null) {
+                                conn.shell("am start --display $targetId -n id.raxixi.r4xdex/.DesktopActivity || true")
+                            }
+                        }
+                    }, "r4x-launch-dex").start()
+                }
 
                 Thread({ runVideoLoop(vStream, surface) }, "r4x-video").start()
                 audioStream?.let { aStream ->
