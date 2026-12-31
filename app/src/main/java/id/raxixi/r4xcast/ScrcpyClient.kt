@@ -52,7 +52,7 @@ class ScrcpyClient(
         private const val TAG = "R4xCast"
         private const val SCRCPY_VERSION = "5.0.1"
         private const val REMOTE_SERVER = "/data/local/tmp/scrcpy-server.jar"
-        private const val UID_FILTER_FILE = "/data/local/tmp/rapscrcpy_audio_uid"
+        private const val UID_FILTER_FILE = "/data/local/tmp/r4xdesk_audio_uid"
         private const val PACKET_FLAG_SESSION = 1L shl 63
         private const val PACKET_FLAG_CONFIG = 1L shl 62
         private const val PACKET_FLAG_KEY_FRAME = 1L shl 61
