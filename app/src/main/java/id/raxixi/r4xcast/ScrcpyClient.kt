@@ -127,7 +127,7 @@ class ScrcpyClient(
                 if (filterTrim.isNotEmpty()) {
                     val safeFilter = filterTrim.replace("'", "")
                     conn.shell("printf '%s' '$safeFilter' > $UID_FILTER_FILE")
-                } else if (config.audioMode != "both") {
+                } else {
                     conn.shell("rm -f $UID_FILTER_FILE")
                 }
 
@@ -404,7 +404,7 @@ class ScrcpyClient(
 
         val indices: List<Int> = when (actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> listOf(event.actionIndex)
-            MotionEvent.ACTION_MOVE -> (0 until event.pointerCount).toList()
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_CANCEL -> (0 until event.pointerCount).toList()
             else -> listOf(0)
         }
 
@@ -422,23 +422,26 @@ class ScrcpyClient(
             Triple(pid, px, py)
         }
 
-        controlExecutor.execute {
-            val out = controlOut ?: return@execute
-            try {
-                for ((pid, px, py) in items) {
-                    out.writeByte(TYPE_INJECT_TOUCH)
-                    out.writeByte(normalizedAction)
-                    out.writeLong(pid)
-                    out.writeInt(px)
-                    out.writeInt(py)
-                    out.writeShort(w)
-                    out.writeShort(h)
-                    out.writeShort(pressure)
-                    out.writeInt(buttonState)
-                    out.writeInt(buttonState)
-                }
-                out.flush()
-            } catch (_: Exception) { }
+        runCatching {
+            if (controlExecutor.isShutdown) return@runCatching
+            controlExecutor.execute {
+                val out = controlOut ?: return@execute
+                try {
+                    for ((pid, px, py) in items) {
+                        out.writeByte(TYPE_INJECT_TOUCH)
+                        out.writeByte(normalizedAction)
+                        out.writeLong(pid)
+                        out.writeInt(px)
+                        out.writeInt(py)
+                        out.writeShort(w)
+                        out.writeShort(h)
+                        out.writeShort(pressure)
+                        out.writeInt(buttonState)
+                        out.writeInt(buttonState)
+                    }
+                    out.flush()
+                } catch (_: Exception) { }
+            }
         }
     }
 
@@ -448,48 +451,57 @@ class ScrcpyClient(
         val h = videoHeight
         val devX = (x / viewW * w).toInt().coerceIn(0, w)
         val devY = (y / viewH * h).toInt().coerceIn(0, h)
-        val hs = ((hScroll / 16f).coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-        val vs = ((vScroll / 16f).coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-        controlExecutor.execute {
-            val out = controlOut ?: return@execute
-            try {
-                out.writeByte(TYPE_INJECT_SCROLL)
-                out.writeInt(devX)
-                out.writeInt(devY)
-                out.writeShort(w)
-                out.writeShort(h)
-                out.writeShort(hs.toInt())
-                out.writeShort(vs.toInt())
-                out.writeInt(0)
-                out.flush()
-            } catch (_: Exception) { }
+        val hs = (hScroll.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        val vs = (vScroll.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        runCatching {
+            if (controlExecutor.isShutdown) return@runCatching
+            controlExecutor.execute {
+                val out = controlOut ?: return@execute
+                try {
+                    out.writeByte(TYPE_INJECT_SCROLL)
+                    out.writeInt(devX)
+                    out.writeInt(devY)
+                    out.writeShort(w)
+                    out.writeShort(h)
+                    out.writeShort(hs.toInt())
+                    out.writeShort(vs.toInt())
+                    out.writeInt(0)
+                    out.flush()
+                } catch (_: Exception) { }
+            }
         }
     }
 
     fun sendKey(action: Int, keyCode: Int, metaState: Int = 0) {
         if (controlOut == null) return
-        controlExecutor.execute {
-            val out = controlOut ?: return@execute
-            try {
-                out.writeByte(TYPE_INJECT_KEYCODE)
-                out.writeByte(action)
-                out.writeInt(keyCode)
-                out.writeInt(0)
-                out.writeInt(metaState)
-                out.flush()
-            } catch (_: Exception) { }
+        runCatching {
+            if (controlExecutor.isShutdown) return@runCatching
+            controlExecutor.execute {
+                val out = controlOut ?: return@execute
+                try {
+                    out.writeByte(TYPE_INJECT_KEYCODE)
+                    out.writeByte(action)
+                    out.writeInt(keyCode)
+                    out.writeInt(0)
+                    out.writeInt(metaState)
+                    out.flush()
+                } catch (_: Exception) { }
+            }
         }
     }
 
     fun sendBackOrScreenOn(action: Int) {
         if (controlOut == null) return
-        controlExecutor.execute {
-            val out = controlOut ?: return@execute
-            try {
-                out.writeByte(TYPE_BACK_OR_SCREEN_ON)
-                out.writeByte(action)
-                out.flush()
-            } catch (_: Exception) { }
+        runCatching {
+            if (controlExecutor.isShutdown) return@runCatching
+            controlExecutor.execute {
+                val out = controlOut ?: return@execute
+                try {
+                    out.writeByte(TYPE_BACK_OR_SCREEN_ON)
+                    out.writeByte(action)
+                    out.flush()
+                } catch (_: Exception) { }
+            }
         }
     }
 

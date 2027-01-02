@@ -27,9 +27,9 @@ class MainActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var dexMode = true
-    private var maxSize = 1080
+    private var maxSize = 720
     private var fps = 60
-    private var bitrateMbps = 8
+    private var bitrateMbps = 10
     private var audioMode = "tv"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,6 +108,7 @@ class MainActivity : AppCompatActivity() {
             btnScanWifi.text = "Scanning..."
             scope.launch {
                 val found = scanSubnetForAdb(etPort.text.toString().trim().toIntOrNull() ?: 5555)
+                if (isFinishing || isDestroyed) return@launch
                 btnScanWifi.isEnabled = true
                 btnScanWifi.text = "Scan Wi-Fi"
                 if (found.isEmpty()) {
@@ -149,6 +150,7 @@ class MainActivity : AppCompatActivity() {
                 val res = withContext(Dispatchers.IO) {
                     runCatching { ScrcpyClient.fetchInstalledApps(this@MainActivity, host, port) }
                 }
+                if (isFinishing || isDestroyed) return@launch
                 btnPickApp.isEnabled = true
                 btnPickApp.text = "Pilih App"
                 res.onFailure { e ->
